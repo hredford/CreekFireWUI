@@ -24,12 +24,11 @@ fuel_strata = c("1-2",
                 "2-4",
                 "4-8",
                 "8-16",
+                "16-100",
                 "maxZ+")
 
 
 clip_radius = 40
-
-
 
 
 
@@ -86,19 +85,17 @@ close(pb)
 
 
 
-
 laz_path = list.files("G:\\GDrive_Backup_NOYOSE_08042025\\CreekFire\\Datasets\\LAZfiles\\Clipped_30m", full.names = TRUE)
 dis = vect("G:\\GDrive_Backup_NOYOSE_08042025/CreekFire\\RUNS\\April25_CURRENT\\Datasets\\FilteredHouses\\FilteredHouses_PlotID.shp")
-output.path = "G:\\GDrive_Backup_NOYOSE_08042025\\CreekFire\\Datasets\\LAZfiles\\NoBuild_0.25mBuff"
+output.path = "G:\\GDrive_Backup_NOYOSE_08042025\\CreekFire\\Datasets\\LAZfiles\\NOBUILD_0.25_3-25-26"
 
 results_list = list()
 
 fuel_strata = c("1-2",
-                "2-4",
-                "4-8",
+                "2-8",
                 "8-16",
+                "16-100",
                 "maxZ+")
-
 
 process_laz_file <- function(laz_path) {
   
@@ -154,7 +151,7 @@ process_laz_file <- function(laz_path) {
       if (is.null(build_rast) || all(is.na(values(build_rast)))) {
         metrics$VegOverHome = NA
         for (z in c("zone0", "zone1", "zone2")) {
-          for (f in c("1to2", "2to4", "4to8", "8to16", "maxzplus")) {
+          for (f in c("1to2", "2to8", "8to16", "16to100", "maxzplus")) {
             metrics[[paste0(z, "_", f)]] = NA
           }
         }
@@ -166,7 +163,7 @@ process_laz_file <- function(laz_path) {
       build_poly = as.polygons(rast(build_rast))
       build_sf = sf::st_as_sf(build_poly)
       
-      buff = buffer(build_poly, 1)
+      buff = buffer(build_poly, 0.25)
       
       buff = sf::st_as_sf(buff)
       pointsInBuff = merge_spatial(norm, buff, "buff")
@@ -175,7 +172,7 @@ process_laz_file <- function(laz_path) {
       if (is.null(pointsInBuff)) {
         metrics$VegOverHome = NA
         for (z in c("zone0", "zone1", "zone2")) {
-          for (f in c("1to2", "2to4", "4to8", "8to16", "maxzplus")) {
+          for (f in c("1to2", "2to8", "8to16", "16to100", "maxzplus")) {
             metrics[[paste0(z, "_", f)]] = NA
           }
         }
@@ -189,7 +186,7 @@ process_laz_file <- function(laz_path) {
       if (is.null(buildings) || nrow(buildings@data) == 0) {
         metrics$VegOverHome = NA
         for (z in c("zone0", "zone1", "zone2")) {
-          for (f in c("1to2", "2to4", "4to8", "8to16", "maxzplus")) {
+          for (f in c("1to2", "2to8", "8to16", "16to100", "maxzplus")) {
             metrics[[paste0(z, "_", f)]] = NA
           }
         }
@@ -203,7 +200,7 @@ process_laz_file <- function(laz_path) {
       if (is.null(build_rast) || all(is.na(values(build_rast)))) {
         metrics$VegOverHome = NA
         for (z in c("zone0", "zone1", "zone2")) {
-          for (f in c("1to2", "2to4", "4to8", "8to16", "maxzplus")) {
+          for (f in c("1to2", "2to8", "8to16", "16to100", "maxzplus")) {
             metrics[[paste0(z, "_", f)]] = NA
           }
         }
@@ -234,7 +231,7 @@ process_laz_file <- function(laz_path) {
       if (length(center_building_idx) == 0) {
         metrics$VegOverHome = NA
         for (z in c("zone0", "zone1", "zone2")) {
-          for (f in c("1to2", "2to4", "4to8", "8to16", "maxzplus")) {
+          for (f in c("1to2", "2to8", "8to16", "16to100", "maxzplus")) {
             metrics[[paste0(z, "_", f)]] = NA
           }
         }
@@ -253,9 +250,9 @@ process_laz_file <- function(laz_path) {
       
       # Define zones in meters (convert from feet)
       zones = list(
-        zone0 = sf::st_buffer(center_build_sf, 0.3048 * 5),      # for ft add 0.3048 * 5 (10,30, etc)
-        zone1 = sf::st_buffer(center_build_sf, 0.3048 * 10),     
-        zone2 = sf::st_buffer(center_build_sf, 0.3048 * 30)      
+        zone0 = sf::st_buffer(center_build_sf, 2),      # for ft add 0.3048 * 5 (10,30, etc)
+        zone1 = sf::st_buffer(center_build_sf, 10),     
+        zone2 = sf::st_buffer(center_build_sf, 30)      
       )
       
       # Get non-overlapping zone rings
@@ -272,7 +269,7 @@ process_laz_file <- function(laz_path) {
       # CHECK: If no vegetation points
       if (is.null(veg_only) || nrow(veg_only@data) == 0) {
         for (z in c("zone0", "zone1", "zone2")) {
-          for (f in c("1to2", "2to4", "4to8", "8to16", "maxzplus")) {
+          for (f in c("1to2", "2to8", "8to16", "16to100", "maxzplus")) {
             metrics[[paste0(z, "_", f)]] = 0
           }
         }
@@ -286,7 +283,7 @@ process_laz_file <- function(laz_path) {
         
         # CHECK: If clip_roi returned NULL
         if (is.null(zone_pts)) {
-          for (f in c("1to2", "2to4", "4to8", "8to16", "maxzplus")) {
+          for (f in c("1to2", "2to8", "8to16", "16to100", "maxzplus")) {
             metric_name = paste0(zone_names[z], "_", f)
             metrics[[metric_name]] = 0
           }
@@ -298,9 +295,9 @@ process_laz_file <- function(laz_path) {
           # Define the height ranges for each stratum
           strata_ranges = list(
             list(lower = 1, upper = 2, name = "1to2"),
-            list(lower = 2, upper = 4, name = "2to4"),
-            list(lower = 4, upper = 8, name = "4to8"),
+            list(lower = 2, upper = 4, name = "2to8"),   # <-- upper is 4, not 8
             list(lower = 8, upper = 16, name = "8to16"),
+            list(lower = 16, upper = 100, name = "16to100"),
             list(lower = maxZ, upper = Inf, name = "maxzplus")
           )
           
@@ -344,7 +341,7 @@ process_laz_file <- function(laz_path) {
           
         } else {
           # No vegetation in zone - set all metrics to 0
-          for (f in c("1to2", "2to4", "4to8", "8to16", "maxzplus")) {
+          for (f in c("1to2", "2to8", "8to16", "16to100", "maxzplus")) {
             metric_name = paste0(zone_names[z], "_", f)
             metrics[[metric_name]] = 0
           }
@@ -381,7 +378,7 @@ process_laz_file <- function(laz_path) {
     } else {
       # No building - set all metrics to NA
       for (z in c("zone0", "zone1", "zone2")) {
-        for (f in c("1to2", "2to4", "4to8", "8to16", "maxzplus")) {
+        for (f in c("1to2", "2to8", "8to16", "16to100", "maxzplus")) {
           metrics[[paste0(z, "_", f)]] = NA
         }
       }
@@ -421,16 +418,19 @@ clusterEvalQ(cl, library(sf))
 results_list = parLapply(cl, laz_path, process_laz_file)
 #results_list = results_list[2:length(results_list)]
 
-# Combine results
-results_df = do.call(rbind, results_list)
-
+# After combining results
+results_df <- do.call(rbind, results_list)
 stopCluster(cl)
 
-write.csv(results_df, "G:\\GDrive_Backup_NOYOSE_08042025\\CreekFire\\Datasets\\LAZfiles\\NoBuild_0.25mBuff\\buildheight_zoneFeet.csv")
+# Join DAMAGE from dis
+dis_df <- as.data.frame(dis)[, c("plot_id", "DAMAGE")]
+results_df <- merge(results_df, dis_df, by.x = "plot", by.y = "plot_id", all.x = TRUE)
+results_df$damage_binary <- ifelse(is.na(results_df$DAMAGE), NA, 
+                                   ifelse(results_df$DAMAGE == "No Damage", 0, 1))
 
-results_df_naomit = na.omit(results_df)
-write.csv(results_df_naomit, "G:\\GDrive_Backup_NOYOSE_08042025\\CreekFire\\Datasets\\LAZfiles\\NoBuild_0.25mBuff\\buildheight_zoneFeet_naomit3.csv")
-
+write.csv(results_df, "G:\\GDrive_Backup_NOYOSE_08042025\\CreekFire\\Datasets\\LAZfiles\\NOBUILD_0.25_3-25-26\\buildheight_zoneMeters_2to8.csv")
+results_df_naomit <- na.omit(results_df)
+write.csv(results_df_naomit, "G:\\GDrive_Backup_NOYOSE_08042025\\CreekFire\\Datasets\\LAZfiles\\NOBUILD_0.25_3-25-26\\buildheight_zoneMeters_2to8_naomit.csv")
 
 
 

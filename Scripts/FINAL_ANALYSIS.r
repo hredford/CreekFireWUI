@@ -15,9 +15,10 @@
 library(mgcv)
 library(dplyr)
 
-all_metrics = read.csv("G:\\CreekFireWUI\\Datasets\\ResponseMatrix\\FULLMATRIX_02222026.csv")
+all_metrics = read.csv("G:\\GDrive_Backup_NOYOSE_08042025\\CreekFire\\Datasets\\LAZfiles\\NoBuild_0.25mBuff_2m\\buildheight_zoneMeters_naomit3.csv")
 
-
+day = rast("E:\\CreekFire\\Datasets\\FireProgression\\FireSpread_JulianDay\\FireSpread_Interp_JulianDay.tif")
+gofer = rast("G:\\CreekFireWUI\\Datasets\\GOFER\\GOFER_Hourly_375.tif")
 
 #_______________________________________________________________________________
 
@@ -28,10 +29,47 @@ all_metrics = read.csv("G:\\CreekFireWUI\\Datasets\\ResponseMatrix\\FULLMATRIX_0
 all_metrics <- all_metrics %>%
   mutate(damage_binary = ifelse(DAMAGE == "No Damage", 0, 1))
 
-all_metrics <- all_metrics %>%
-  rename(zone0_16plus = zone0_maxzplus,
-         zone1_16plus = zone1_maxzplus,
-         zone2_16plus = zone2_maxzplus)
+
+# GET FIRE DAY, JULIAN DAY, DATE
+all_metrics$fire_day   <- terra::extract(day, vect(all_metrics, geom = c("x", "y"), crs = "EPSG:6340"))[,2]
+all_metrics$julian_day <- all_metrics$fire_day
+all_metrics$date       <- as.Date(all_metrics$fire_day - 1, origin = "2020-01-01")
+
+# GET STAGE
+all_metrics$stage <- case_when(
+  all_metrics$fire_day %in% 249:252 ~ "1-Blowup",
+  all_metrics$fire_day %in% 253:254 ~ "2-Rapid Expansion",
+  all_metrics$fire_day %in% 255:365 ~ "3-Flanking/ Containment",
+  TRUE ~ NA_character_
+)
+
+table(all_metrics$stage, all_metrics$damage_binary)
+
+# GET HOUR FROM GOFER
+points_vect      <- vect(all_metrics, geom = c("x", "y"), crs = crs(gofer))
+vals             <- terra::extract(gofer, points_vect)
+all_metrics$hour <- as.numeric(as.POSIXct(vals[,2]))
+
+# GET HOMES WITHIN 30FT AND 100FT
+ft30_m  <- 30  * 0.3048
+ft100_m <- 100 * 0.3048
+
+homes_vect   <- vect(all_metrics, geom = c("x", "y"), crs = "EPSG:6340")
+homes_buf30  <- buffer(homes_vect, width = ft30_m)
+homes_buf100 <- buffer(homes_vect, width = ft100_m)
+
+pairs30  <- relate(homes_buf30,  homes_vect, relation = "contains", pairs = TRUE)
+pairs100 <- relate(homes_buf100, homes_vect, relation = "contains", pairs = TRUE)
+
+all_metrics$homes_within_30ft  <- lengths(split(pairs30[,2],  pairs30[,1])) - 1
+all_metrics$homes_within_100ft <- lengths(split(pairs100[,2], pairs100[,1])) - 1
+
+stages <- list(
+  "1-Blowup"                = all_metrics %>% filter(stage == "1-Blowup"),
+  "2-Rapid Expansion"       = all_metrics %>% filter(stage == "2-Rapid Expansion"),
+  "3-Flanking/ Containment" = all_metrics %>% filter(stage == "3-Flanking/ Containment")
+)
+
 
 #_______________________________________________________________________________
 
@@ -119,16 +157,16 @@ print(summary_stats)
 # ============================================================================
 
 # Calculate means for each stage
-mean_values <- distance_data_trimmed %>%
+mean_values <- distance_data %>%
   group_by(Stage) %>%
   summarise(Mean = mean(Nearest_Distance_m))
 
 # Create boxplot with mean values
-p_boxplot_with_means <- ggplot(distance_data_trimmed, aes(x = Stage, y = Nearest_Distance_m, fill = Stage)) +
+p_boxplot_with_means <- ggplot(distance_data, aes(x = Stage, y = Nearest_Distance_m, fill = Stage)) +
   geom_boxplot(alpha = 0.7) +
-  stat_summary(fun = mean, geom = "point", shape = 23, size = 3, fill = "white", color = "black") +  # Add mean as diamond
+  stat_summary(fun = mean, geom = "point", shape = 23, size = 3, fill = "white", color = "black") +
   stat_summary(fun = mean, geom = "text", aes(label = round(after_stat(y), 1)), 
-               vjust = -1, size = 4, fontface = "bold") +  # Add mean value as text
+               vjust = -1, size = 4, fontface = "bold") +
   scale_fill_manual(values = c("1-Blowup" = "#D4A056",
                                "2-Rapid Expansion" = "#5AB4AC", 
                                "3-Flanking/ Containment" = "#999999",
@@ -136,6 +174,7 @@ p_boxplot_with_means <- ggplot(distance_data_trimmed, aes(x = Stage, y = Nearest
   labs(title = "Distribution of Distance to Nearest Home",
        x = "Fire Stage",
        y = "Nearest Neighbor Distance (m)") +
+  coord_cartesian(ylim = c(0, 200)) +  # Add this line
   theme_minimal(base_size = 14) +
   theme(legend.position = "none",
         axis.text.x = element_text(angle = 45, hjust = 1),
@@ -143,29 +182,6 @@ p_boxplot_with_means <- ggplot(distance_data_trimmed, aes(x = Stage, y = Nearest
         plot.title = element_text(hjust = 0.5))
 
 print(p_boxplot_with_means)
-
-# ============================================================================
-# Alternative: Violin Plot
-# ============================================================================
-
-p_violin <- ggplot(distance_data, aes(x = Stage, y = Nearest_Distance_m, fill = Stage)) +
-  geom_violin(alpha = 0.7, trim = FALSE) +
-  geom_boxplot(width = 0.1, alpha = 0.5, outlier.shape = NA) +
-  scale_fill_manual(values = c("1-Blowup" = "#D4A056",
-                               "2-Rapid Expansion" = "#5AB4AC", 
-                               "3-Flanking/ Containment" = "#999999",
-                               "All Stages Combined" = "#7570b3")) +
-  labs(title = "Distribution of Nearest Neighbor Distances by Fire Stage",
-       subtitle = "Violin plots with embedded boxplots",
-       x = "Fire Stage",
-       y = "Nearest Neighbor Distance (m)",
-       fill = "Stage") +
-  theme_minimal(base_size = 14) +
-  theme(legend.position = "none",
-        axis.text.x = element_text(angle = 45, hjust = 1),
-        panel.grid.minor = element_blank())
-
-print(p_violin)
 
 
 #_______________________________________________________________________________
@@ -181,9 +197,9 @@ library(dplyr)
 # ============================================================================
 
 # Define fuel variables
-fuel_vars <- c("zone0_1to2", "zone0_2to4", "zone0_4to8", "zone0_8to16", "zone0_16plus",
-               "zone1_1to2", "zone1_2to4", "zone1_4to8", "zone1_8to16", "zone1_16plus",
-               "zone2_1to2", "zone2_2to4", "zone2_4to8", "zone2_8to16", "zone2_16plus",
+fuel_vars <- c("zone0_1to2", "zone0_2to4", "zone0_4to8", "zone0_8to16", "zone0_16to100",
+               "zone1_1to2", "zone1_2to4", "zone1_4to8", "zone1_8to16", "zone1_16to100",
+               "zone2_1to2", "zone2_2to4", "zone2_4to8", "zone2_8to16", "zone2_16to100",
                "VegOverHome")
 
 # Convert DAMAGE to binary if not already done
@@ -197,12 +213,17 @@ stages <- split(all_metrics, all_metrics$stage)
 # Variable Selection Function
 # ============================================================================
 
-select_vars_for_stage <- function(stage_data, fuel_vars) {
+select_vars_for_stage <- function(stage_data, fuel_vars, linear_vars = NULL) {
   
-  # Build formula with all fuel variables as smooths + spatial term
-  # Using select=TRUE for double penalty approach (Marra & Wood 2011)
-  smooth_terms <- paste0("s(", fuel_vars, ", bs='ts')", collapse = " + ")
-  formula_str <- paste("damage_binary ~", smooth_terms, "+ s(x, y, bs='ds')")
+  # Build smooth terms for continuous vars, linear for low-variance vars
+  smooth_terms <- paste0("s(", setdiff(fuel_vars, linear_vars), ", bs='ts')", collapse = " + ")
+  
+  if (!is.null(linear_vars) && length(linear_vars) > 0) {
+    linear_terms <- paste(linear_vars, collapse = " + ")
+    formula_str <- paste("damage_binary ~", smooth_terms, "+", linear_terms, "+ s(x, y, bs='ds')")
+  } else {
+    formula_str <- paste("damage_binary ~", smooth_terms, "+ s(x, y, bs='ds')")
+  }
   
   cat("Fitting model with", nrow(stage_data), "observations...\n")
   start_time <- Sys.time()
@@ -249,7 +270,11 @@ for (stage_name in names(stages)) {
   cat("Processing stage:", stage_name, "\n")
   cat("========================================\n")
   
-  results_by_stage[[stage_name]] <- select_vars_for_stage(stages[[stage_name]], fuel_vars)
+  results_by_stage[[stage_name]] <- select_vars_for_stage(
+    stages[[stage_name]], 
+    fuel_vars, 
+    linear_vars = "homes_within_100ft"
+  )
   
   # Save intermediate results
   saveRDS(results_by_stage[[stage_name]], 
@@ -562,17 +587,6 @@ for (stage_name in names(stages)) {
   cat("\n")
 }
 
-# All stages combined
-cat("\n========================================\n")
-cat("STAGE: All Stages Combined\n")
-cat("========================================\n")
-
-cat("Sample size:", nrow(all_metrics), "\n")
-cat("Damaged:", sum(all_metrics$damage_binary), 
-    "(", round(100*mean(all_metrics$damage_binary), 1), "%)\n")
-cat("Selected fuel variables:", paste(all_selected_vars, collapse = ", "), "\n\n")
-
-cat("Fitting models...\n")
 
 all_results[["All_Stages"]] <- list(
   fuel_only = evaluate_fuel_only(all_metrics, all_selected_vars, "All Stages"),
@@ -585,10 +599,6 @@ all_results[["All_Stages"]] <- list(
 # ============================================================================
 # STEP 5: Extract AUCs and Create Comparison DataFrame
 # ============================================================================
-
-cat("\n========================================\n")
-cat("EXTRACTING AUC RESULTS\n")
-cat("========================================\n")
 
 auc_results <- data.frame()
 
@@ -662,7 +672,7 @@ auc_compare_plot <- ggplot(auc_results, aes(x = Stage, y = AUC, color = Model, s
 
 print(auc_compare_plot)
 
-ggsave("auc_comparison_plot.png", auc_compare_plot, width = 14, height = 8, dpi = 300)
+#ggsave("auc_comparison_plot.png", auc_compare_plot, width = 14, height = 8, dpi = 300)
 
 # ============================================================================
 # STEP 7: Summary Statistics
@@ -750,23 +760,27 @@ for (stage_name in names(results_by_stage)) {
 # FULL MODEL VARIABLE SELECTION (Run this first!)
 # ============================================================================
 
-cat("=== FITTING FULL MODEL ===\n\n")
+cat("=== FITTING FULL MODEL ===\n")
 
-# Build formula with all fuel variables + spatial term
-smooth_terms <- paste0("s(", fuel_vars, ", bs='ts')", collapse = " + ")
-formula_str <- paste("damage_binary ~", smooth_terms, "+ s(x, y, bs='ds')")
+# Separate smooth vs linear vars
+linear_vars <- "homes_within_100ft"
+smooth_vars <- setdiff(fuel_vars, linear_vars)
+
+smooth_terms <- paste0("s(", smooth_vars, ", bs='ts')", collapse = " + ")
+linear_terms <- paste(linear_vars, collapse = " + ")
+formula_str  <- paste("damage_binary ~", smooth_terms, "+", linear_terms, "+ s(x, y, bs='ds')")
 
 cat("Fitting GAM with variable selection on all data...\n")
 start_time <- Sys.time()
 
 full_model <- gam(as.formula(formula_str),
-                  data = all_metrics,
-                  family = binomial(),
-                  method = "REML",
-                  select = TRUE)
+                  data    = all_metrics,
+                  family  = binomial(),
+                  method  = "REML",
+                  select  = TRUE)
 
 elapsed <- round(difftime(Sys.time(), start_time, units = "mins"), 2)
-cat("Completed in", elapsed, "minutes\n\n")
+cat("Model fit completed in", elapsed, "minutes\n")
 
 # Extract EDFs
 model_summary <- summary(full_model)
@@ -872,6 +886,56 @@ p <- ggplot(coef_data_complete, aes(x = Estimate, y = Variable, fill = Stage)) +
 
 print(p)
 
+### PLOT COLORED BY ZONE
+# Add zone grouping to coef_data_complete
+get_fuel_zone <- function(var) {
+  case_when(
+    grepl("^zone0", var)       ~ "Zone 0 (0-2m)",
+    grepl("^zone1", var)       ~ "Zone 1 (2-10m)",
+    grepl("^zone2", var)       ~ "Zone 2 (10-30m)",
+    grepl("homes_within", var) ~ "House Density",
+    TRUE                       ~ "Other"
+  )
+}
+
+coef_data_complete$fuel_zone <- get_fuel_zone(coef_data_complete$Variable)
+
+zone_colors <- c(
+  "Zone 0 (0-2m)"   = "#2C7BB6",
+  "Zone 1 (2-10m)"  = "#74ADD1",
+  "Zone 2 (10-30m)" = "#ABD9E9",
+  "House Density"   = "#D9D9D9"
+)
+
+zone_order <- coef_data_complete %>%
+  mutate(zone_rank = case_when(
+    grepl("^zone0", Variable)       ~ 1,
+    grepl("^zone1", Variable)       ~ 2,
+    grepl("^zone2", Variable)       ~ 3,
+    grepl("homes_within", Variable) ~ 4,
+    TRUE                            ~ 5
+  )) %>%
+  arrange(desc(zone_rank), desc(Variable)) %>%
+  pull(Variable) %>%
+  unique()
+
+coef_data_complete$Variable <- factor(coef_data_complete$Variable, levels = zone_order)
+
+p <- ggplot(coef_data_complete, aes(x = Estimate, y = Variable, fill = fuel_zone)) +
+  geom_col() +
+  geom_vline(xintercept = 0, linetype = "solid", color = "black") +
+  facet_wrap(~ Stage, ncol = 4, scales = "fixed") +
+  scale_fill_manual(values = zone_colors) +
+  labs(title = "Variable Importance Across Fire Stages",
+       x     = "Estimate (Effect on Log-Odds of Destruction)",
+       y     = "Variable",
+       fill  = "Fuel Zone") +
+  theme_minimal(base_size = 14) +
+  theme(legend.position    = "right",
+        panel.grid.minor   = element_blank(),
+        strip.background   = element_rect(fill = "gray90"),
+        strip.text         = element_text(size = 11))
+print(p)
 
 #_______________________________________________________________________________
 #-------------------------------------------------------------------------------
@@ -906,22 +970,6 @@ cat("Damaged:", sum(all_data$damage_binary),
 # ============================================================================
 
 cat("=== STEP 1: Variable Selection ===\n\n")
-
-# Build formula with all fuel variables + spatial term
-smooth_terms <- paste0("s(", fuel_vars, ", bs='ts')", collapse = " + ")
-formula_str <- paste("damage_binary ~", smooth_terms, "+ s(x, y, bs='ds')")
-
-cat("Fitting GAM with variable selection...\n")
-start_time <- Sys.time()
-
-full_model <- gam(as.formula(formula_str),
-                  data = all_data,
-                  family = binomial(),
-                  method = "REML",
-                  select = TRUE)
-
-elapsed <- round(difftime(Sys.time(), start_time, units = "mins"), 2)
-cat("Completed in", elapsed, "minutes\n\n")
 
 # Extract EDFs
 model_summary <- summary(full_model)
@@ -1009,15 +1057,18 @@ if (length(selected_vars) > 0) {
   final_formula <- "damage_binary ~ s(x, y, bs='ds')"
 }
 
-cat("Final formula:", final_formula, "\n\n")
+# Fix formula - force homes_within_100ft to linear
+final_formula_fixed <- gsub("s(homes_within_100ft, bs='ts')", 
+                            "homes_within_100ft", 
+                            final_formula, fixed = TRUE)
 
-# Fit on training data
+cat("Final formula (fixed):", final_formula_fixed, "\n\n")
+
 cat("Fitting final model on training data...\n")
-train_model <- bam(as.formula(final_formula),
-                   data = train_data,
+train_model <- bam(as.formula(final_formula_fixed),
+                   data   = train_data,
                    family = binomial(),
                    method = "fREML")
-
 # Predict on test data
 test_data$pred_prob_test <- predict(train_model, newdata = test_data, type = "response")
 
@@ -1225,8 +1276,19 @@ cv_predictions <- numeric(nrow(all_data))
 
 # Build formula with selected variables
 if (length(selected_vars) > 0) {
-  smooth_terms_selected <- paste0("s(", selected_vars, ", bs='ts')", collapse = " + ")
-  cv_formula <- paste("damage_binary ~", smooth_terms_selected, "+ s(x, y, bs='ds')")
+  linear_vars    <- intersect(selected_vars, "homes_within_100ft")
+  smooth_vars    <- setdiff(selected_vars, linear_vars)
+  
+  smooth_terms_selected <- if (length(smooth_vars) > 0) {
+    paste0("s(", smooth_vars, ", bs='ts')", collapse = " + ")
+  } else NULL
+  
+  linear_terms_selected <- if (length(linear_vars) > 0) {
+    paste(linear_vars, collapse = " + ")
+  } else NULL
+  
+  all_terms  <- paste(c(smooth_terms_selected, linear_terms_selected), collapse = " + ")
+  cv_formula <- paste("damage_binary ~", all_terms, "+ s(x, y, bs='ds')")
 } else {
   cv_formula <- "damage_binary ~ s(x, y, bs='ds')"
 }
@@ -1238,21 +1300,18 @@ for (fold in 1:n_folds) {
   
   cat("Fold", fold, "of", n_folds, "...\n")
   
-  # Split data
   train_fold <- all_data[all_data$fold != fold, ]
-  test_fold <- all_data[all_data$fold == fold, ]
+  test_fold  <- all_data[all_data$fold == fold, ]
   
-  # Fit model on training folds
   fold_model <- bam(as.formula(cv_formula),
-                    data = train_fold,
+                    data   = train_fold,
                     family = binomial(),
                     method = "fREML")
   
-  # Predict on held-out fold
   test_indices <- which(all_data$fold == fold)
-  cv_predictions[test_indices] <- predict(fold_model, 
-                                          newdata = test_fold, 
-                                          type = "response")
+  cv_predictions[test_indices] <- predict(fold_model,
+                                          newdata = test_fold,
+                                          type    = "response")
 }
 
 cat("\nCross-validation complete!\n\n")
